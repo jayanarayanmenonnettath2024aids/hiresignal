@@ -6,6 +6,7 @@ import NewJob from './pages/NewJob.tsx'
 import JobDetail from './pages/JobDetail.tsx'
 import SingleScreen from './pages/SingleScreen.tsx'
 import Analytics from './pages/Analytics.tsx'
+import Sources from './pages/Sources.tsx'
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { token } = useAuthStore()
@@ -24,6 +25,7 @@ export default function App() {
         <Route path="/jobs/:jobId" element={<ProtectedRoute><JobDetail /></ProtectedRoute>} />
         <Route path="/screen" element={<ProtectedRoute><SingleScreen /></ProtectedRoute>} />
         <Route path="/analytics" element={<ProtectedRoute><Analytics /></ProtectedRoute>} />
+        <Route path="/sources" element={<ProtectedRoute><Sources /></ProtectedRoute>} />
       </Routes>
     </Router>
   )

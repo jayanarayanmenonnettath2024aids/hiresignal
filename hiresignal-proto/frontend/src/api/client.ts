@@ -6,6 +6,8 @@ const client = axios.create({
   baseURL: API_BASE_URL,
 })
 
+export const apiClient = client
+
 // Add token to headers
 client.interceptors.request.use((config) => {
   const token = localStorage.getItem('token')

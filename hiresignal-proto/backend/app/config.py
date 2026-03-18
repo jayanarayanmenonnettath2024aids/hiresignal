@@ -28,6 +28,10 @@ class Settings(BaseSettings):
     celery_broker_url: str = "redis://localhost:6379/0"
     celery_result_backend: str = "redis://localhost:6379/0"
     
+    # Email & Drive Integration
+    fernet_key: str = "your-fernet-key-generate-with-cryptography"
+    google_drive_api_key: str = ""
+    
     # Environment
     debug: bool = True
     environment: str = "development"

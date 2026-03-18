@@ -10,6 +10,12 @@ function statusClass(status: string): string {
   return 'bg-gray-100 text-gray-700'
 }
 
+function matchBadge(score: number): { label: string; className: string } {
+  if (score >= 0.7) return { label: 'Strong Match', className: 'bg-green-100 text-green-800' }
+  if (score >= 0.4) return { label: 'Moderate Match', className: 'bg-amber-100 text-amber-800' }
+  return { label: 'Low Match', className: 'bg-red-100 text-red-800' }
+}
+
 export default function JobDetail() {
   const navigate = useNavigate()
   const { jobId } = useParams<{ jobId: string }>()
@@ -36,6 +42,22 @@ export default function JobDetail() {
     () => (Array.isArray(results) ? [...results].sort((a: any, b: any) => (a.rank || 9999) - (b.rank || 9999)) : []),
     [results],
   )
+
+  const summaryStats = useMemo(() => {
+    const processed = job?.total_processed || 0
+    const topN = (job as any)?.top_n || 10
+    const shortlisted = rankedResults.filter((r: any) => typeof r.rank === 'number' && r.rank <= topN).length
+    const avgMatch = rankedResults.length
+      ? rankedResults.reduce((sum: number, r: any) => sum + (r.final_score || 0), 0) / rankedResults.length
+      : 0
+
+    return {
+      processed,
+      topN,
+      shortlisted,
+      avgMatch,
+    }
+  }, [job, rankedResults])
 
   async function uploadResumes(e: React.FormEvent) {
     e.preventDefault()
@@ -117,24 +139,19 @@ export default function JobDetail() {
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
         {job && (
-          <div className="bg-white rounded-xl shadow p-6 grid grid-cols-1 md:grid-cols-5 gap-4">
+          <div className="bg-white rounded-xl shadow p-6 grid grid-cols-1 md:grid-cols-4 gap-4">
             <div className="md:col-span-2">
               <p className="text-sm text-gray-500">Title</p>
               <p className="text-lg font-semibold">{job.title}</p>
             </div>
-            <div>
+            <div className="md:col-span-2">
               <p className="text-sm text-gray-500">Status</p>
               <span className={`inline-block mt-1 px-3 py-1 rounded-full text-xs font-semibold ${statusClass(job.status)}`}>
                 {job.status}
               </span>
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Processed</p>
-              <p className="text-lg font-semibold">{job.total_processed}/{job.total_submitted}</p>
-            </div>
-            <div>
-              <p className="text-sm text-gray-500">Failed</p>
-              <p className="text-lg font-semibold">{job.total_failed}</p>
+              <p className="text-sm mt-2 text-gray-700">
+                Screened <span className="font-semibold">{summaryStats.processed}</span> resumes {'->'} Shortlisted top <span className="font-semibold">{summaryStats.topN}</span> ({summaryStats.shortlisted}) {'->'} Average match <span className="font-semibold">{(summaryStats.avgMatch * 100).toFixed(1)}%</span>
+              </p>
             </div>
           </div>
         )}
@@ -182,11 +199,10 @@ export default function JobDetail() {
                   <tr>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Rank</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Filename</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Final</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Semantic</th>
-                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">TF-IDF</th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Overall Match</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Skills</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Experience</th>
+                    <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Flags</th>
                     <th className="px-4 py-3 text-left text-xs font-semibold text-gray-600">Actions</th>
                   </tr>
                 </thead>
@@ -195,11 +211,25 @@ export default function JobDetail() {
                     <tr key={r.id} className="hover:bg-gray-50">
                       <td className="px-4 py-3 text-sm font-semibold">{r.rank ?? '-'}</td>
                       <td className="px-4 py-3 text-sm">{r.filename}</td>
-                      <td className="px-4 py-3 text-sm font-semibold">{(r.final_score * 100).toFixed(1)}%</td>
-                      <td className="px-4 py-3 text-sm">{(r.score_semantic * 100).toFixed(1)}%</td>
-                      <td className="px-4 py-3 text-sm">{(r.score_tfidf * 100).toFixed(1)}%</td>
-                      <td className="px-4 py-3 text-sm">{(r.score_skills * 100).toFixed(1)}%</td>
-                      <td className="px-4 py-3 text-sm">{(r.score_experience * 100).toFixed(1)}%</td>
+                      <td className="px-4 py-3 text-sm">
+                        <div className="font-semibold">{(r.final_score * 100).toFixed(1)}%</div>
+                        <span className={`inline-flex mt-1 px-2 py-0.5 rounded-full text-xs font-medium ${matchBadge(r.final_score).className}`}>
+                          {matchBadge(r.final_score).label}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-700">
+                        {Array.isArray(r.matched_skills) && r.matched_skills.length > 0
+                          ? `${r.matched_skills.length} matched`
+                          : 'No skills detected'}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-700">
+                        {typeof r.years_experience_detected === 'number'
+                          ? `${r.years_experience_detected.toFixed(1)} yrs`
+                          : 'Not detected'}
+                      </td>
+                      <td className="px-4 py-3 text-sm text-gray-700">
+                        {Object.values(r.flags || {}).some(Boolean) ? 'Has flags' : 'No flags'}
+                      </td>
                       <td className="px-4 py-3 text-sm">
                         <div className="flex items-center gap-2">
                           <button

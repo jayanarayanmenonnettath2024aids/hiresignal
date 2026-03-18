@@ -3,16 +3,18 @@ import { useNavigate } from 'react-router-dom'
 import { screeningAPI } from '../api/client'
 import type { SingleScreenResponse } from '../types/resume'
 
-function scoreColor(score: number): string {
-  if (score >= 0.75) return 'text-green-600'
-  if (score >= 0.5) return 'text-amber-600'
-  return 'text-red-600'
+function percent(score: number): string {
+  return `${(score * 100).toFixed(1)}%`
 }
 
-function qualityBadge(quality: string): string {
-  if (quality === 'good') return 'bg-green-100 text-green-800'
-  if (quality === 'ocr_used') return 'bg-blue-100 text-blue-800'
-  return 'bg-amber-100 text-amber-800'
+function getMatchBadge(score: number): { label: string; className: string } {
+  if (score >= 0.7) {
+    return { label: 'Strong Match', className: 'bg-green-100 text-green-800' }
+  }
+  if (score >= 0.4) {
+    return { label: 'Moderate Match', className: 'bg-amber-100 text-amber-800' }
+  }
+  return { label: 'Low Match', className: 'bg-red-100 text-red-800' }
 }
 
 export default function SingleScreen() {
@@ -53,15 +55,20 @@ export default function SingleScreen() {
     }
   }
 
-  const scoreRows = result
+  const reportSignals = result
     ? [
-        { label: 'Final', value: result.final_score },
-        { label: 'Semantic', value: result.score_semantic },
-        { label: 'TF-IDF', value: result.score_tfidf },
-        { label: 'Skills', value: result.score_skills },
-        { label: 'Experience', value: result.score_experience },
+        { label: 'Relevance', value: result.score_semantic },
+        { label: 'Keyword Match', value: result.score_tfidf },
+        { label: 'Skill Coverage', value: result.score_skills },
+        { label: 'Experience Fit', value: result.score_experience },
       ]
     : []
+
+  const activeFlags = result
+    ? Object.entries(result.flags || {}).filter(([, value]) => Boolean(value))
+    : []
+
+  const matchBadge = result ? getMatchBadge(result.final_score) : null
 
   return (
     <div className="min-h-screen bg-gray-50">
@@ -124,11 +131,11 @@ export default function SingleScreen() {
         </div>
 
         <div className="bg-white rounded-xl shadow p-6">
-          <h2 className="text-lg font-semibold mb-4">Result</h2>
+          <h2 className="text-lg font-semibold mb-4">CANDIDATE MATCH REPORT</h2>
 
           {!result && !loading && (
             <div className="h-full rounded-lg border border-dashed border-gray-300 bg-gray-50 p-6 text-sm text-gray-500">
-              Submit a JD and resume to see score breakdown, skills gap, extraction quality, and NLP flags.
+              Submit a JD and resume to generate an HR-friendly match report.
             </div>
           )}
 
@@ -142,45 +149,40 @@ export default function SingleScreen() {
             <div className="space-y-5">
               <div className="flex items-center justify-between rounded-lg bg-gray-50 px-4 py-3 border border-gray-200">
                 <div>
-                  <p className="text-sm text-gray-500">Candidate</p>
+                  <p className="text-sm text-gray-500">Resume</p>
                   <p className="font-semibold">{result.filename || 'resume'}</p>
                 </div>
                 <div className="text-right">
-                  <p className="text-sm text-gray-500">Final Score</p>
-                  <p className={`text-3xl font-bold ${scoreColor(result.final_score)}`}>
-                    {(result.final_score * 100).toFixed(1)}%
-                  </p>
+                  <p className="text-sm text-gray-500">Overall Match</p>
+                  <p className="text-3xl font-bold text-gray-900">{percent(result.final_score)}</p>
+                  {matchBadge && (
+                    <span className={`inline-flex mt-1 px-2.5 py-1 rounded-full text-xs font-medium ${matchBadge.className}`}>
+                      {matchBadge.label}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {scoreRows.map((row) => (
-                  <div key={row.label} className="rounded-lg border border-gray-200 p-3">
-                    <p className="text-sm text-gray-500">{row.label} Score</p>
-                    <p className={`text-xl font-semibold ${scoreColor(row.value)}`}>
-                      {(row.value * 100).toFixed(1)}%
-                    </p>
-                  </div>
-                ))}
-              </div>
-
-              <div className="flex items-center gap-3 text-sm">
-                <span className={`px-3 py-1 rounded-full font-medium ${qualityBadge(result.extraction_quality)}`}>
-                  {result.extraction_quality}
-                </span>
-                <span className="px-3 py-1 rounded-full bg-gray-100 text-gray-700 font-medium">
-                  language: {result.language_detected || 'en'}
-                </span>
-                {typeof result.processing_ms === 'number' && (
-                  <span className="px-3 py-1 rounded-full bg-gray-100 text-gray-700 font-medium">
-                    {result.processing_ms} ms
-                  </span>
-                )}
+              <div className="rounded-lg border border-gray-200 p-4">
+                <h3 className="text-sm font-semibold text-gray-700 mb-3">Signal Breakdown</h3>
+                <div className="space-y-3">
+                  {reportSignals.map((signal) => (
+                    <div key={signal.label}>
+                      <div className="flex justify-between text-sm mb-1">
+                        <span className="text-gray-700">{signal.label}</span>
+                        <span className="font-semibold text-gray-900">{percent(signal.value)}</span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-gray-100 overflow-hidden">
+                        <div className="h-full bg-blue-500" style={{ width: percent(signal.value) }} />
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <h3 className="text-sm font-semibold text-green-700 mb-2">Matched Skills</h3>
+                  <h3 className="text-sm font-semibold text-green-700 mb-2">Skills Matched</h3>
                   <div className="flex flex-wrap gap-2">
                     {result.matched_skills?.length ? (
                       result.matched_skills.map((skill) => (
@@ -193,9 +195,8 @@ export default function SingleScreen() {
                     )}
                   </div>
                 </div>
-
                 <div>
-                  <h3 className="text-sm font-semibold text-amber-700 mb-2">Missing Skills</h3>
+                  <h3 className="text-sm font-semibold text-amber-700 mb-2">Skills Missing</h3>
                   <div className="flex flex-wrap gap-2">
                     {result.missing_skills?.length ? (
                       result.missing_skills.map((skill) => (
@@ -220,21 +221,19 @@ export default function SingleScreen() {
               </div>
 
               <div className="rounded-lg border border-gray-200 p-4">
-                <h3 className="text-sm font-semibold text-gray-700 mb-2">Flags</h3>
+                <h3 className="text-sm font-semibold text-gray-700 mb-2">Red Flags</h3>
                 <div className="flex flex-wrap gap-2">
-                  {result.flags && Object.keys(result.flags).length > 0 ? (
-                    Object.entries(result.flags).map(([key, value]) => (
+                  {activeFlags.length > 0 ? (
+                    activeFlags.map(([key]) => (
                       <span
                         key={key}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium ${
-                          value ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-700'
-                        }`}
+                        className="px-2.5 py-1 rounded-md text-xs font-medium bg-red-100 text-red-800"
                       >
-                        {key}: {String(value)}
+                        {key}
                       </span>
                     ))
                   ) : (
-                    <span className="text-sm text-gray-500">No flags raised</span>
+                    <span className="text-sm text-gray-500">No flags detected</span>
                   )}
                 </div>
               </div>
