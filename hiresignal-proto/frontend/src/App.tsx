@@ -1,5 +1,7 @@
+import { useEffect, useState } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { useAuthStore } from './store/auth.ts'
+import { authAPI } from './api/client.ts'
 import Login from './pages/Login.tsx'
 import Dashboard from './pages/Dashboard.tsx'
 import NewJob from './pages/NewJob.tsx'
@@ -14,7 +16,46 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
-  const { token } = useAuthStore()
+  const { token, setUser, logout } = useAuthStore()
+  const [checkingAuth, setCheckingAuth] = useState(true)
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function validateSession() {
+      if (!token) {
+        if (!cancelled) {
+          setCheckingAuth(false)
+        }
+        return
+      }
+
+      try {
+        const response = await authAPI.getMe()
+        if (!cancelled) {
+          setUser(response.data)
+        }
+      } catch {
+        if (!cancelled) {
+          logout()
+        }
+      } finally {
+        if (!cancelled) {
+          setCheckingAuth(false)
+        }
+      }
+    }
+
+    validateSession()
+
+    return () => {
+      cancelled = true
+    }
+  }, [token, setUser, logout])
+
+  if (checkingAuth) {
+    return <div className="min-h-screen grid place-items-center text-gray-600">Checking session...</div>
+  }
 
   return (
     <Router>

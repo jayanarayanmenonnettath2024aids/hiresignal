@@ -32,6 +32,8 @@ celery_app.conf.update(
 
 celery_app.conf.include = [
     "app.workers.tasks.screening",
+    "app.workers.tasks.email_ingestion",
+    "app.workers.tasks.drive_ingestion",
 ]
 
 celery_app.autodiscover_tasks(["app.workers.tasks"])
@@ -45,4 +47,22 @@ celery_app.conf.task_queues = (
 celery_app.conf.task_routes = {
     'app.workers.tasks.screening.process_single_resume': {'queue': 'critical'},
     'app.workers.tasks.screening.process_screening_job': {'queue': 'default'},
+    'app.workers.tasks.email_ingestion.poll_all_email_sources': {'queue': 'default'},
+    'app.workers.tasks.email_ingestion.poll_email_source': {'queue': 'default'},
+    'app.workers.tasks.drive_ingestion.sync_all_drive_sources': {'queue': 'default'},
+    'app.workers.tasks.drive_ingestion.sync_drive_source': {'queue': 'default'},
+    'app.workers.tasks.drive_ingestion.get_drive_files': {'queue': 'default'},
+}
+
+celery_app.conf.beat_schedule = {
+    "poll-email-sources": {
+        "task": "app.workers.tasks.email_ingestion.poll_all_email_sources",
+        "schedule": 900.0,
+        "options": {"queue": "default"},
+    },
+    "sync-drive-sources": {
+        "task": "app.workers.tasks.drive_ingestion.sync_all_drive_sources",
+        "schedule": 3600.0,
+        "options": {"queue": "default"},
+    },
 }

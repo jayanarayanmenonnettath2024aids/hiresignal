@@ -8,6 +8,8 @@ from uuid import UUID
 from sqlalchemy import func, select
 from app.database import get_db
 from app.models import ResumeResult, ScreeningJob
+from app.models.source import EmailSource, DriveSource
+from app.models.tenant import Tenant
 from app.services import job_service, resume_service
 from app.dependencies import get_current_tenant_id
 
@@ -46,6 +48,42 @@ async def get_overview(
         "total_resumes_screened": total_processed,
         "avg_match_score": round(avg_score, 3),
         "quota_used_this_month": 0  # Simplified
+    }
+
+
+@router.get("/ingestion-health")
+async def get_ingestion_health(
+    db: AsyncSession = Depends(get_db),
+    current_tenant_id: UUID = Depends(get_current_tenant_id)
+):
+    """Operational ingestion health summary for HR dashboard."""
+    email_stmt = select(EmailSource).where(EmailSource.tenant_id == current_tenant_id)
+    email_result = await db.execute(email_stmt)
+    email_sources = email_result.scalars().all()
+
+    drive_stmt = select(DriveSource).where(DriveSource.tenant_id == current_tenant_id)
+    drive_result = await db.execute(drive_stmt)
+    drive_sources = drive_result.scalars().all()
+
+    tenant_stmt = select(Tenant).where(Tenant.id == current_tenant_id)
+    tenant_result = await db.execute(tenant_stmt)
+    tenant = tenant_result.scalars().first()
+    ingestion_cfg = ((tenant.settings or {}).get("ingestion") if tenant else {}) or {}
+
+    return {
+        "email_sources_total": len(email_sources),
+        "email_sources_active": sum(1 for s in email_sources if s.is_active),
+        "emails_processed_total": sum(int(s.emails_processed or 0) for s in email_sources),
+        "last_email_poll_at": max((s.last_polled_at for s in email_sources if s.last_polled_at), default=None),
+        "drive_sources_total": len(drive_sources),
+        "drive_sources_active": sum(1 for s in drive_sources if s.is_active),
+        "files_synced_total": sum(int(s.files_synced or 0) for s in drive_sources),
+        "last_drive_sync_at": max((s.last_synced_at for s in drive_sources if s.last_synced_at), default=None),
+        "mode": ingestion_cfg.get("mode", "hybrid"),
+        "manual_upload_enabled": bool(ingestion_cfg.get("manual_upload_enabled", True)),
+        "endpoint_ingestion_enabled": bool(ingestion_cfg.get("endpoint_ingestion_enabled", True)),
+        "email_ingestion_enabled": bool(ingestion_cfg.get("email_ingestion_enabled", True)),
+        "drive_ingestion_enabled": bool(ingestion_cfg.get("drive_ingestion_enabled", True)),
     }
 
 

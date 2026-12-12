@@ -15,6 +15,11 @@ export default function Dashboard() {
     queryFn: () => analyticsAPI.getOverview().then((r) => r.data),
   })
 
+  const { data: ingestionHealth } = useQuery({
+    queryKey: ['ingestion-health'],
+    queryFn: () => analyticsAPI.getIngestionHealth().then((r) => r.data),
+  })
+
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Header */}
@@ -53,6 +58,32 @@ export default function Dashboard() {
             </div>
           </div>
         )}
+
+        <div className="bg-white rounded-lg shadow p-5 mb-8">
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-lg font-semibold text-gray-900">Ingestion Status</h2>
+            <button
+              onClick={() => navigate('/sources')}
+              className="text-sm text-blue-600 hover:text-blue-800"
+            >
+              Configure Sources
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="rounded-lg border border-gray-200 p-3">
+              <p className="text-xs text-gray-500">Email Sources</p>
+              <p className="text-xl font-bold">{ingestionHealth?.email_sources_active ?? 0}/{ingestionHealth?.email_sources_total ?? 0}</p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-3">
+              <p className="text-xs text-gray-500">Drive Sources</p>
+              <p className="text-xl font-bold">{ingestionHealth?.drive_sources_active ?? 0}/{ingestionHealth?.drive_sources_total ?? 0}</p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-3">
+              <p className="text-xs text-gray-500">Ingestion Mode</p>
+              <p className="text-xl font-bold uppercase">{ingestionHealth?.mode ?? 'hybrid'}</p>
+            </div>
+          </div>
+        </div>
 
         {/* Jobs Table */}
         <div className="bg-white rounded-lg shadow">
@@ -119,6 +150,12 @@ export default function Dashboard() {
             className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-6 py-2 rounded-lg"
           >
             View Analytics
+          </button>
+          <button
+            onClick={() => navigate('/sources')}
+            className="bg-gray-200 hover:bg-gray-300 text-gray-800 px-6 py-2 rounded-lg"
+          >
+            Manage Ingestion Sources
           </button>
         </div>
       </div>

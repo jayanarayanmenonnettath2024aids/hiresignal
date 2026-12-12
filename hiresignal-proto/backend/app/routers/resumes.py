@@ -5,9 +5,11 @@ Resumes router: Single-screen screening and resume file serving.
 import base64
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 from uuid import UUID
 from app.database import get_db
 from app.schemas import SingleScreenRequest, SingleScreenResponse
+from app.models.tenant import Tenant
 from app.services import storage_service
 from app.dependencies import get_current_user, get_current_tenant_id
 from app.workers.tasks.screening import process_single_resume
@@ -20,12 +22,23 @@ async def single_screen(
     jd_text: str = Form(...),
     resume_file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
-    current_user: dict = Depends(get_current_user)
+    current_user: dict = Depends(get_current_user),
+    current_tenant_id: UUID = Depends(get_current_tenant_id),
 ):
     """
     Quick single-screen: upload resume and JD, get score in <3 seconds.
     Synchronous Celery task or direct computation.
     """
+    tenant_stmt = select(Tenant).where(Tenant.id == current_tenant_id)
+    tenant_result = await db.execute(tenant_stmt)
+    tenant = tenant_result.scalars().first()
+    ingestion_cfg = ((tenant.settings or {}).get("ingestion") if tenant else {}) or {}
+    if not bool(ingestion_cfg.get("endpoint_ingestion_enabled", True)):
+        raise HTTPException(
+            status_code=403,
+            detail="Endpoint ingestion is disabled by HR ingestion settings",
+        )
+
     resume_content = await resume_file.read()
     
     # Encode to base64 for Celery

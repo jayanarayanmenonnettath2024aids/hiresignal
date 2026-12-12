@@ -1,5 +1,6 @@
+from contextlib import contextmanager
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
-from sqlalchemy.orm import declarative_base
+from sqlalchemy.orm import declarative_base, sessionmaker
 from sqlalchemy import create_engine
 from app.config import settings
 
@@ -28,6 +29,8 @@ sync_engine = create_engine(
     max_overflow=40,
 )
 
+SyncSessionLocal = sessionmaker(bind=sync_engine, autocommit=False, autoflush=False)
+
 # Base for models
 Base = declarative_base()
 
@@ -39,3 +42,13 @@ async def get_db() -> AsyncSession:
             yield session
         finally:
             await session.close()
+
+
+@contextmanager
+def sync_session():
+    """Context manager for sync SQLAlchemy session (used by Celery/tasks)."""
+    session = SyncSessionLocal()
+    try:
+        yield session
+    finally:
+        session.close()

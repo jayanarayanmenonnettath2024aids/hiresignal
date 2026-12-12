@@ -17,6 +17,23 @@ client.interceptors.request.use((config) => {
   return config
 })
 
+// Auto-recover from stale JWTs: clear auth and force re-login on 401.
+client.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    if (error?.response?.status === 401) {
+      localStorage.removeItem('token')
+      localStorage.removeItem('user')
+
+      // Avoid redirect loops if already on login route.
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login'
+      }
+    }
+    return Promise.reject(error)
+  }
+)
+
 export const authAPI = {
   login: (email: string, password: string) =>
     client.post('/api/auth/login', { email, password }),
@@ -59,6 +76,13 @@ export const analyticsAPI = {
   getOverview: () => client.get('/api/analytics/overview'),
   getScoreTrend: () => client.get('/api/analytics/score-trend'),
   getSkills: () => client.get('/api/analytics/skills'),
+  getIngestionHealth: () => client.get('/api/analytics/ingestion-health'),
+}
+
+export const sourcesAPI = {
+  getConfig: () => client.get('/api/sources/config'),
+  updateConfig: (data: any) => client.patch('/api/sources/config', data),
+  testDriveKey: (data: any) => client.post('/api/sources/drive/test-key', data),
 }
 
 export default client

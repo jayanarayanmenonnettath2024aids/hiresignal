@@ -21,6 +21,11 @@ export default function Analytics() {
     queryFn: () => analyticsAPI.getSkills().then((r) => r.data),
   })
 
+  const { data: ingestionHealth } = useQuery({
+    queryKey: ['analytics-ingestion-health'],
+    queryFn: () => analyticsAPI.getIngestionHealth().then((r) => r.data),
+  })
+
   const avgRecent = useMemo(() => {
     if (!Array.isArray(trend) || trend.length === 0) return 0
     const values = trend.slice(-20).map((t: any) => t.score || 0)
@@ -58,6 +63,73 @@ export default function Analytics() {
           <div className="bg-white rounded-xl shadow p-5">
             <p className="text-sm text-gray-500">Recent Trend (20)</p>
             <p className="text-3xl font-bold mt-1">{(avgRecent * 100).toFixed(1)}%</p>
+          </div>
+        </div>
+
+        <div className="bg-white rounded-xl shadow p-6">
+          <h2 className="text-lg font-semibold mb-4">Ingestion Health</h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="rounded-lg border border-gray-200 p-4 bg-gray-50">
+              <p className="text-xs text-gray-500">Email Sources</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {ingestionHealth?.email_sources_active ?? 0}/{ingestionHealth?.email_sources_total ?? 0}
+              </p>
+              <p className="text-xs text-gray-500 mt-1">active / total</p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-4 bg-gray-50">
+              <p className="text-xs text-gray-500">Drive Sources</p>
+              <p className="text-2xl font-bold text-gray-900">
+                {ingestionHealth?.drive_sources_active ?? 0}/{ingestionHealth?.drive_sources_total ?? 0}
+              </p>
+              <p className="text-xs text-gray-500 mt-1">active / total</p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-4 bg-gray-50">
+              <p className="text-xs text-gray-500">Emails Processed</p>
+              <p className="text-2xl font-bold text-gray-900">{ingestionHealth?.emails_processed_total ?? 0}</p>
+              <p className="text-xs text-gray-500 mt-1">cumulative</p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-4 bg-gray-50">
+              <p className="text-xs text-gray-500">Drive Files Synced</p>
+              <p className="text-2xl font-bold text-gray-900">{ingestionHealth?.files_synced_total ?? 0}</p>
+              <p className="text-xs text-gray-500 mt-1">cumulative</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-4">
+            <div className="rounded-lg border border-gray-200 p-4">
+              <p className="text-sm text-gray-500">Last Email Poll</p>
+              <p className="text-sm font-semibold text-gray-900 mt-1">
+                {ingestionHealth?.last_email_poll_at
+                  ? new Date(ingestionHealth.last_email_poll_at).toLocaleString()
+                  : 'No polls yet'}
+              </p>
+            </div>
+            <div className="rounded-lg border border-gray-200 p-4">
+              <p className="text-sm text-gray-500">Last Drive Sync</p>
+              <p className="text-sm font-semibold text-gray-900 mt-1">
+                {ingestionHealth?.last_drive_sync_at
+                  ? new Date(ingestionHealth.last_drive_sync_at).toLocaleString()
+                  : 'No syncs yet'}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-4 flex flex-wrap gap-2 text-xs">
+            <span className="px-2 py-1 rounded-full border border-gray-300 bg-gray-50">
+              Mode: {ingestionHealth?.mode || 'hybrid'}
+            </span>
+            <span className={`px-2 py-1 rounded-full border ${ingestionHealth?.email_ingestion_enabled ? 'border-green-300 bg-green-50 text-green-700' : 'border-gray-300 bg-gray-50 text-gray-600'}`}>
+              Email {ingestionHealth?.email_ingestion_enabled ? 'Enabled' : 'Disabled'}
+            </span>
+            <span className={`px-2 py-1 rounded-full border ${ingestionHealth?.drive_ingestion_enabled ? 'border-green-300 bg-green-50 text-green-700' : 'border-gray-300 bg-gray-50 text-gray-600'}`}>
+              Drive {ingestionHealth?.drive_ingestion_enabled ? 'Enabled' : 'Disabled'}
+            </span>
+            <span className={`px-2 py-1 rounded-full border ${ingestionHealth?.manual_upload_enabled ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-gray-300 bg-gray-50 text-gray-600'}`}>
+              Manual Upload {ingestionHealth?.manual_upload_enabled ? 'Enabled' : 'Disabled'}
+            </span>
+            <span className={`px-2 py-1 rounded-full border ${ingestionHealth?.endpoint_ingestion_enabled ? 'border-blue-300 bg-blue-50 text-blue-700' : 'border-gray-300 bg-gray-50 text-gray-600'}`}>
+              Endpoint Ingestion {ingestionHealth?.endpoint_ingestion_enabled ? 'Enabled' : 'Disabled'}
+            </span>
           </div>
         </div>
 

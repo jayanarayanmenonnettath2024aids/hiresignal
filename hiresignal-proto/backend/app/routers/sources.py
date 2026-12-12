@@ -4,7 +4,7 @@ Endpoints for managing automatic resume ingestion from external sources.
 """
 
 import logging
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import and_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +14,7 @@ from uuid import UUID
 from app.database import get_db, sync_session
 from app.dependencies import get_current_user, get_current_tenant_id
 from app.models.source import EmailSource, DriveSource
+from app.models.tenant import Tenant
 from app.services.email_service import EmailService
 from app.services.drive_service import DriveService
 from app.services.job_service import JobService
@@ -30,6 +31,165 @@ from app.workers.tasks.drive_ingestion import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/sources", tags=["sources"])
+
+
+def _default_ingestion_config() -> Dict[str, Any]:
+    return {
+        "mode": "hybrid",  # manual | auto | hybrid
+        "manual_upload_enabled": True,
+        "endpoint_ingestion_enabled": True,
+        "email_ingestion_enabled": True,
+        "drive_ingestion_enabled": True,
+        "webhook_endpoint": "",
+        "google_drive_api_key_encrypted": "",
+    }
+
+
+def _get_ingestion_settings(tenant: Tenant) -> Dict[str, Any]:
+    tenant_settings = tenant.settings or {}
+    ingestion = tenant_settings.get("ingestion") or {}
+    merged = _default_ingestion_config()
+    merged.update(ingestion)
+    return merged
+
+
+def _set_ingestion_settings(tenant: Tenant, updates: Dict[str, Any]) -> Dict[str, Any]:
+    tenant_settings = dict(tenant.settings or {})
+    ingestion = _get_ingestion_settings(tenant)
+    ingestion.update(updates)
+    tenant_settings["ingestion"] = ingestion
+    tenant.settings = tenant_settings
+    return ingestion
+
+
+def _resolve_drive_api_key(tenant: Tenant) -> str:
+    """Resolve Drive key from tenant config first, then environment fallback."""
+    ingestion = _get_ingestion_settings(tenant)
+    encrypted_key = (ingestion.get("google_drive_api_key_encrypted") or "").strip()
+    if encrypted_key:
+        email_svc = EmailService(fernet_key=settings.fernet_key)
+        try:
+            return email_svc.decrypt_password(encrypted_key)
+        except Exception:
+            logger.warning("Failed to decrypt tenant Drive key. Falling back to env key.")
+
+    return settings.google_drive_api_key
+
+
+@router.get("/config")
+async def get_ingestion_config(
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    """Get tenant-level ingestion configuration for HR control panel."""
+    with sync_session() as db:
+        tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Tenant not found")
+
+        cfg = _get_ingestion_settings(tenant)
+        has_tenant_drive_key = bool((cfg.get("google_drive_api_key_encrypted") or "").strip())
+        has_env_drive_key = bool((settings.google_drive_api_key or "").strip())
+
+        return {
+            "mode": cfg.get("mode", "hybrid"),
+            "manual_upload_enabled": bool(cfg.get("manual_upload_enabled", True)),
+            "endpoint_ingestion_enabled": bool(cfg.get("endpoint_ingestion_enabled", True)),
+            "email_ingestion_enabled": bool(cfg.get("email_ingestion_enabled", True)),
+            "drive_ingestion_enabled": bool(cfg.get("drive_ingestion_enabled", True)),
+            "webhook_endpoint": cfg.get("webhook_endpoint", ""),
+            "has_tenant_drive_api_key": has_tenant_drive_key,
+            "has_env_drive_api_key": has_env_drive_key,
+            "effective_drive_key_available": has_tenant_drive_key or has_env_drive_key,
+        }
+
+
+@router.patch("/config")
+async def update_ingestion_config(
+    data: dict,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    """Update tenant-level ingestion configuration."""
+    allowed_modes = {"manual", "auto", "hybrid"}
+
+    with sync_session() as db:
+        tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Tenant not found")
+
+        updates: Dict[str, Any] = {}
+
+        if "mode" in data:
+            mode = str(data.get("mode") or "").strip().lower()
+            if mode not in allowed_modes:
+                raise HTTPException(status_code=400, detail="Invalid mode. Use manual, auto, or hybrid")
+            updates["mode"] = mode
+
+        bool_fields = [
+            "manual_upload_enabled",
+            "endpoint_ingestion_enabled",
+            "email_ingestion_enabled",
+            "drive_ingestion_enabled",
+        ]
+        for field in bool_fields:
+            if field in data:
+                updates[field] = bool(data.get(field))
+
+        if "webhook_endpoint" in data:
+            updates["webhook_endpoint"] = str(data.get("webhook_endpoint") or "").strip()
+
+        if "google_drive_api_key" in data:
+            raw_key = str(data.get("google_drive_api_key") or "").strip()
+            if raw_key:
+                email_svc = EmailService(fernet_key=settings.fernet_key)
+                updates["google_drive_api_key_encrypted"] = email_svc.encrypt_password(raw_key)
+
+        if bool(data.get("clear_google_drive_api_key")):
+            updates["google_drive_api_key_encrypted"] = ""
+
+        cfg = _set_ingestion_settings(tenant, updates)
+        db.add(tenant)
+        db.commit()
+
+        return {
+            "success": True,
+            "mode": cfg.get("mode", "hybrid"),
+            "manual_upload_enabled": bool(cfg.get("manual_upload_enabled", True)),
+            "endpoint_ingestion_enabled": bool(cfg.get("endpoint_ingestion_enabled", True)),
+            "email_ingestion_enabled": bool(cfg.get("email_ingestion_enabled", True)),
+            "drive_ingestion_enabled": bool(cfg.get("drive_ingestion_enabled", True)),
+            "webhook_endpoint": cfg.get("webhook_endpoint", ""),
+            "has_tenant_drive_api_key": bool((cfg.get("google_drive_api_key_encrypted") or "").strip()),
+            "has_env_drive_api_key": bool((settings.google_drive_api_key or "").strip()),
+        }
+
+
+@router.post("/drive/test-key")
+async def test_drive_api_key(
+    data: dict,
+    tenant_id: UUID = Depends(get_current_tenant_id),
+):
+    """Test Google Drive API key with an optional folder URL."""
+    with sync_session() as db:
+        tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+        if not tenant:
+            raise HTTPException(status_code=404, detail="Tenant not found")
+
+        explicit_key = str(data.get("google_drive_api_key") or "").strip()
+        key_to_use = explicit_key or _resolve_drive_api_key(tenant)
+        if not key_to_use:
+            raise HTTPException(status_code=400, detail="No Drive API key configured")
+
+        folder_url = str(data.get("folder_url") or "").strip()
+        drive_svc = DriveService(api_key=key_to_use)
+
+        if not folder_url:
+            raise HTTPException(status_code=400, detail="folder_url is required to validate Drive key access")
+
+        folder_id = drive_svc.extract_folder_id(folder_url)
+        if not folder_id:
+            raise HTTPException(status_code=400, detail="Invalid Google Drive folder URL")
+        files = drive_svc.list_files(folder_id)
+        return {"success": True, "message": "Drive key valid", "file_count": len(files)}
 
 
 # ==================== Email Source Endpoints ====================
@@ -205,6 +365,13 @@ async def poll_email_source_now(
     """Manually trigger email source poll"""
     try:
         with sync_session() as db:
+            tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+            if not tenant:
+                raise HTTPException(status_code=404, detail="Tenant not found")
+            cfg = _get_ingestion_settings(tenant)
+            if not bool(cfg.get("email_ingestion_enabled", True)):
+                raise HTTPException(status_code=400, detail="Email ingestion is disabled in HR settings")
+
             source = (
                 db.query(EmailSource)
                 .filter(
@@ -354,23 +521,32 @@ async def create_drive_source(
 ):
     """Create a new Google Drive source"""
     try:
-        if not settings.google_drive_api_key:
-            raise HTTPException(
-                status_code=400,
-                detail="Google Drive API not configured. Set GOOGLE_DRIVE_API_KEY in .env",
-            )
-
-        drive_svc = DriveService(api_key=settings.google_drive_api_key)
-
-        # Extract folder ID from URL
-        folder_id = drive_svc.extract_folder_id(data.get("folder_url", ""))
-        if not folder_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid Google Drive folder URL",
-            )
-
         with sync_session() as db:
+            tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+            if not tenant:
+                raise HTTPException(status_code=404, detail="Tenant not found")
+
+            cfg = _get_ingestion_settings(tenant)
+            if not bool(cfg.get("drive_ingestion_enabled", True)):
+                raise HTTPException(status_code=400, detail="Drive ingestion is disabled in HR settings")
+
+            drive_api_key = _resolve_drive_api_key(tenant)
+            if not drive_api_key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Google Drive API not configured. Add key in HR ingestion settings or GOOGLE_DRIVE_API_KEY in .env",
+                )
+
+            drive_svc = DriveService(api_key=drive_api_key)
+
+            # Extract folder ID from URL
+            folder_id = drive_svc.extract_folder_id(data.get("folder_url", ""))
+            if not folder_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Invalid Google Drive folder URL",
+                )
+
             source = DriveSource(
                 tenant_id=tenant_id,
                 label=data.get("label"),
@@ -437,6 +613,13 @@ async def sync_drive_source_now(
     """Manually trigger Drive folder sync"""
     try:
         with sync_session() as db:
+            tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+            if not tenant:
+                raise HTTPException(status_code=404, detail="Tenant not found")
+            cfg = _get_ingestion_settings(tenant)
+            if not bool(cfg.get("drive_ingestion_enabled", True)):
+                raise HTTPException(status_code=400, detail="Drive ingestion is disabled in HR settings")
+
             source = (
                 db.query(DriveSource)
                 .filter(
@@ -479,13 +662,18 @@ async def preview_drive_files(
 ):
     """Preview files in a Drive folder before syncing"""
     try:
-        if not settings.google_drive_api_key:
-            raise HTTPException(
-                status_code=400,
-                detail="Google Drive API not configured",
-            )
-
         with sync_session() as db:
+            tenant = db.query(Tenant).filter(Tenant.id == tenant_id).first()
+            if not tenant:
+                raise HTTPException(status_code=404, detail="Tenant not found")
+
+            drive_api_key = _resolve_drive_api_key(tenant)
+            if not drive_api_key:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Google Drive API not configured",
+                )
+
             source = (
                 db.query(DriveSource)
                 .filter(
@@ -500,7 +688,7 @@ async def preview_drive_files(
             if not source:
                 raise HTTPException(status_code=404, detail="Drive source not found")
 
-            drive_svc = DriveService(api_key=settings.google_drive_api_key)
+            drive_svc = DriveService(api_key=drive_api_key)
             files = drive_svc.list_files(source.folder_id)
 
             return {

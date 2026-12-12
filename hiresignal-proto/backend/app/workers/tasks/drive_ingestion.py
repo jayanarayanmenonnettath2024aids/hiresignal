@@ -21,6 +21,28 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _resolve_drive_api_key_for_tenant(tenant) -> str:
+    from app.services.email_service import EmailService
+
+    tenant_settings = tenant.settings or {}
+    ingestion = tenant_settings.get("ingestion") or {}
+    encrypted_key = (ingestion.get("google_drive_api_key_encrypted") or "").strip()
+    if encrypted_key:
+        try:
+            email_svc = EmailService(fernet_key=settings.fernet_key)
+            return email_svc.decrypt_password(encrypted_key)
+        except Exception:
+            logger.warning("Failed to decrypt tenant Drive key for tenant %s", tenant.id)
+
+    return settings.google_drive_api_key
+
+
+def _is_drive_ingestion_enabled(tenant) -> bool:
+    tenant_settings = tenant.settings or {}
+    ingestion = tenant_settings.get("ingestion") or {}
+    return bool(ingestion.get("drive_ingestion_enabled", True))
+
+
 @celery_app.task(
     name="app.workers.tasks.drive_ingestion.sync_all_drive_sources",
     bind=True,
@@ -31,19 +53,13 @@ def sync_all_drive_sources(self):
     Runs every 1 hour. Syncs all active Google Drive sources.
     """
     try:
-        if not settings.google_drive_api_key:
-            logger.warning(
-                "Google Drive API key not configured, skipping sync"
-            )
-            return
-
         from app.database import sync_session
         from app.models.source import DriveSource
+        from app.models.tenant import Tenant
         from app.services.drive_service import DriveService
         from app.services.storage_service import StorageService
         from app.services.job_service import JobService
 
-        drive_svc = DriveService(api_key=settings.google_drive_api_key)
         storage_svc = StorageService()
 
         with sync_session() as db:
@@ -54,6 +70,21 @@ def sync_all_drive_sources(self):
 
             for source in sources:
                 try:
+                    tenant = db.query(Tenant).filter(Tenant.id == source.tenant_id).first()
+                    if not tenant:
+                        logger.warning(f"Tenant not found for Drive source {source.id}")
+                        continue
+
+                    if not _is_drive_ingestion_enabled(tenant):
+                        logger.info(f"Drive ingestion disabled for tenant {tenant.id}; skipping source {source.id}")
+                        continue
+
+                    drive_key = _resolve_drive_api_key_for_tenant(tenant)
+                    if not drive_key:
+                        logger.warning(f"No Drive API key for tenant {tenant.id}; skipping source {source.id}")
+                        continue
+
+                    drive_svc = DriveService(api_key=drive_key)
                     job_svc = JobService(db)
                     stats = drive_svc.sync_folder(source, storage_svc, job_svc)
 
@@ -83,11 +114,9 @@ def sync_drive_source(self, source_id: str):
     Sync a specific Google Drive source on-demand.
     """
     try:
-        if not settings.google_drive_api_key:
-            return {"success": False, "error": "Google Drive API key not configured"}
-
         from app.database import sync_session
         from app.models.source import DriveSource
+        from app.models.tenant import Tenant
         from app.services.drive_service import DriveService
         from app.services.storage_service import StorageService
         from app.services.job_service import JobService
@@ -102,7 +131,18 @@ def sync_drive_source(self, source_id: str):
                 logger.error(f"Drive source {source_id} not found")
                 return {"success": False, "error": "Source not found"}
 
-            drive_svc = DriveService(api_key=settings.google_drive_api_key)
+            tenant = db.query(Tenant).filter(Tenant.id == source.tenant_id).first()
+            if not tenant:
+                return {"success": False, "error": "Tenant not found"}
+
+            if not _is_drive_ingestion_enabled(tenant):
+                return {"success": False, "error": "Drive ingestion disabled in HR settings"}
+
+            drive_key = _resolve_drive_api_key_for_tenant(tenant)
+            if not drive_key:
+                return {"success": False, "error": "Google Drive API key not configured"}
+
+            drive_svc = DriveService(api_key=drive_key)
             storage_svc = StorageService()
             job_svc = JobService(db)
 
@@ -130,11 +170,9 @@ def get_drive_files(self, source_id: str):
     Used for the "Preview Files" button on the UI.
     """
     try:
-        if not settings.google_drive_api_key:
-            return {"success": False, "error": "Google Drive API key not configured"}
-
         from app.database import sync_session
         from app.models.source import DriveSource
+        from app.models.tenant import Tenant
         from app.services.drive_service import DriveService
         from uuid import UUID
 
@@ -146,7 +184,15 @@ def get_drive_files(self, source_id: str):
             if not source:
                 return {"success": False, "error": "Source not found"}
 
-            drive_svc = DriveService(api_key=settings.google_drive_api_key)
+            tenant = db.query(Tenant).filter(Tenant.id == source.tenant_id).first()
+            if not tenant:
+                return {"success": False, "error": "Tenant not found"}
+
+            drive_key = _resolve_drive_api_key_for_tenant(tenant)
+            if not drive_key:
+                return {"success": False, "error": "Google Drive API key not configured"}
+
+            drive_svc = DriveService(api_key=drive_key)
             files = drive_svc.list_files(source.folder_id)
 
             file_list = [

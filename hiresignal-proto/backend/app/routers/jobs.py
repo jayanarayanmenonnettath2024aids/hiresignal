@@ -7,11 +7,13 @@ import io
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, status, UploadFile, File, Form
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
 from uuid import UUID
 from app.database import get_db
 from app.schemas import JobCreate, JobResponse, JDPreviewResponse
 from app.services import job_service, storage_service
 from app.dependencies import get_current_user, get_current_tenant_id, get_current_user_id
+from app.models.tenant import Tenant
 from app.nlp import preprocess_jd
 from app.workers.tasks.screening import process_screening_job
 from app.config import settings
@@ -169,6 +171,16 @@ async def upload_resumes(
     
     if not job or job.tenant_id != current_tenant_id:
         raise HTTPException(status_code=404, detail="Job not found")
+
+    tenant_stmt = select(Tenant).where(Tenant.id == current_tenant_id)
+    tenant_result = await db.execute(tenant_stmt)
+    tenant = tenant_result.scalars().first()
+    ingestion_cfg = ((tenant.settings or {}).get("ingestion") if tenant else {}) or {}
+    if not bool(ingestion_cfg.get("manual_upload_enabled", True)):
+        raise HTTPException(
+            status_code=403,
+            detail="Manual uploads are disabled by HR ingestion settings",
+        )
     
     uploaded_files = []
     skipped_files = []

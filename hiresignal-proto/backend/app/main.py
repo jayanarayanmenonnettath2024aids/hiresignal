@@ -18,6 +18,7 @@ from app.routers import (
     feedback_router,
     export_router,
     analytics_router,
+    sources_router,
     ws_router
 )
 
@@ -68,6 +69,7 @@ app.include_router(resumes_router)
 app.include_router(feedback_router)
 app.include_router(export_router)
 app.include_router(analytics_router)
+app.include_router(sources_router)
 app.include_router(ws_router)
 
 

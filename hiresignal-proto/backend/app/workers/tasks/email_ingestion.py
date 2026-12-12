@@ -21,6 +21,12 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 
+def _is_email_ingestion_enabled(tenant) -> bool:
+    tenant_settings = tenant.settings or {}
+    ingestion = tenant_settings.get("ingestion") or {}
+    return bool(ingestion.get("email_ingestion_enabled", True))
+
+
 @celery_app.task(
     name="app.workers.tasks.email_ingestion.poll_all_email_sources",
     bind=True,
@@ -33,6 +39,7 @@ def poll_all_email_sources(self):
     try:
         from app.database import sync_session
         from app.models.source import EmailSource
+        from app.models.tenant import Tenant
         from app.services.email_service import EmailService
         from app.services.storage_service import StorageService
         from app.services.job_service import JobService
@@ -48,6 +55,15 @@ def poll_all_email_sources(self):
 
             for source in sources:
                 try:
+                    tenant = db.query(Tenant).filter(Tenant.id == source.tenant_id).first()
+                    if not tenant:
+                        logger.warning(f"Tenant not found for email source {source.id}")
+                        continue
+
+                    if not _is_email_ingestion_enabled(tenant):
+                        logger.info(f"Email ingestion disabled for tenant {tenant.id}; skipping source {source.id}")
+                        continue
+
                     job_svc = JobService(db)
                     stats = email_svc.poll_inbox(source, storage_svc, job_svc)
 
@@ -81,6 +97,7 @@ def poll_email_source(self, source_id: str):
     try:
         from app.database import sync_session
         from app.models.source import EmailSource
+        from app.models.tenant import Tenant
         from app.services.email_service import EmailService
         from app.services.storage_service import StorageService
         from app.services.job_service import JobService
@@ -94,6 +111,13 @@ def poll_email_source(self, source_id: str):
             if not source:
                 logger.error(f"Email source {source_id} not found")
                 return {"success": False, "error": "Source not found"}
+
+            tenant = db.query(Tenant).filter(Tenant.id == source.tenant_id).first()
+            if not tenant:
+                return {"success": False, "error": "Tenant not found"}
+
+            if not _is_email_ingestion_enabled(tenant):
+                return {"success": False, "error": "Email ingestion disabled in HR settings"}
 
             email_svc = EmailService(fernet_key=settings.fernet_key)
             storage_svc = StorageService()
